@@ -29,6 +29,12 @@ logger = logging.getLogger(__name__)
 DEFAULT_FPS = 30
 DEFAULT_IMAGE_SIZE = "640x480"
 DEFAULT_CHUNKS_SIZE = 1000
+# Per-file roll-over limits written to info.json as data_files_size_in_mb and
+# video_files_size_in_mb, matching LeRobot's defaults (lerobot 0.7). They are not
+# measured sizes and this converter does not enforce them: LeRobot uses them when it
+# later writes or appends episodes, and requires them to be positive.
+DEFAULT_DATA_FILE_SIZE_IN_MB = 100
+DEFAULT_VIDEO_FILE_SIZE_IN_MB = 200
 
 
 @dataclass
@@ -443,9 +449,6 @@ def create_meta_files(
             }
         }
     
-    data_files_size = sum(f.stat().st_size for f in (base_path / "data").rglob("*.parquet"))
-    data_files_size_mb = int(data_files_size / (1024 * 1024))
-    
     info_data = {
         "codebase_version": "v3.0",
         "robot_type": robot_type,
@@ -456,7 +459,8 @@ def create_meta_files(
         "total_chunks": num_chunks,
         "chunks_size": chunks_size,
         "fps": fps,
-        "data_files_size_in_mb": data_files_size_mb,
+        "data_files_size_in_mb": DEFAULT_DATA_FILE_SIZE_IN_MB,
+        "video_files_size_in_mb": DEFAULT_VIDEO_FILE_SIZE_IN_MB,
         "splits": {"train": f"0:{len(episode_lengths)}"},
         "data_path": "data/chunk-{chunk_index:03d}/file-{file_index:03d}.parquet",
         "video_path": "videos/{video_key}/chunk-{chunk_index:03d}/file-{file_index:03d}.mp4",
