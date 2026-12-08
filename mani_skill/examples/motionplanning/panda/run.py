@@ -128,10 +128,16 @@ def main(args):
     if args.num_procs > 1 and args.num_procs < args.num_traj:
         if args.num_traj < args.num_procs:
             raise ValueError("Number of trajectories should be greater than or equal to number of processes")
-        args.num_traj = args.num_traj // args.num_procs
-        seeds = [*range(0, args.num_procs * args.num_traj, args.num_traj)]
+        # spread the remainder over the first workers so no trajectory is dropped
+        base, extra = divmod(args.num_traj, args.num_procs)
+        counts = [base + (i < extra) for i in range(args.num_procs)]
+        seeds = [sum(counts[:i]) for i in range(args.num_procs)]
         pool = mp.Pool(args.num_procs)
-        proc_args = [(deepcopy(args), i, seeds[i]) for i in range(args.num_procs)]
+        proc_args = []
+        for i in range(args.num_procs):
+            worker_args = deepcopy(args)
+            worker_args.num_traj = counts[i]
+            proc_args.append((worker_args, i, seeds[i]))
         res = pool.starmap(_main, proc_args)
         pool.close()
         # Merge trajectory files
