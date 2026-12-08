@@ -55,6 +55,10 @@ In this controller the implemented variant is a decoupled control of translation
 
 This controller like others offers delta based and absolute control. Internally at each environment timestep given an action, ManiSkill computes the appropriate new target pose of the end-effector and leverages inverse kinematics to compute the joint actions that can best achieve that target pose. Configurations of this controller effectively change how this new target pose is computed.
 
+:::{note}
+The inverse kinematics solver differs between simulation backends. In CPU simulation the target joint positions come from an iterative solver (up to 100 iterations). In GPU simulation they come from a single step of the configured solver (Levenberg-Marquardt by default) from the current joint positions, which only approximately reaches the target pose. So the same `pd_ee_*` action can move the end-effector slightly differently on the two backends, and demonstrations converted to a `pd_ee_*` control mode in CPU simulation may not replay successfully in GPU simulation.
+:::
+
 ### Delta Control
 
 This is enabled by default and configured with the `use_delta` property. It allows the user to submit actions that define deltas in the end-effector pose to move towards. There are 4 frames of control that are permitted, arising from 2 choices for translation multiplied by 2 choices for rotation. The frame is defined by the `frame` property and follows the naming scheme below
