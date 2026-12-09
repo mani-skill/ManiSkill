@@ -65,6 +65,10 @@ class CachedResetWrapper(gym.Wrapper):
             self._cached_resets_env_states = []
             self._cached_resets_obs_buffer = []
             while self._num_cached_resets < self.cached_resets_config.num_resets:
+                num_new_resets = min(
+                    self.cached_resets_config.num_resets - self._num_cached_resets,
+                    self.num_envs,
+                )
                 obs, _ = self.env.reset(
                     seed=self.cached_resets_config.seed
                     if self._num_cached_resets == 0
@@ -108,7 +112,7 @@ class CachedResetWrapper(gym.Wrapper):
                 self._cached_resets_env_states.append(
                     common.to_tensor(state, device=self.cached_resets_config.device)
                 )
-                self._num_cached_resets += self.num_envs
+                self._num_cached_resets += num_new_resets
             self._cached_resets_env_states = tree.cat(self._cached_resets_env_states)
             self._cached_resets_obs_buffer = tree.cat(self._cached_resets_obs_buffer)
 
