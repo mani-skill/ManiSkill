@@ -16,7 +16,8 @@ from mani_skill.envs.sapien_env import BaseEnv
 
 def select_index_from_dict(data: Union[dict, np.ndarray], i: int):
     if isinstance(data, np.ndarray):
-        return data[i]
+        # copy so the result is not a view of a batch that is later overwritten in place
+        return data[i].copy()
     elif isinstance(data, dict):
         out = dict()
         for k, v in data.items():
