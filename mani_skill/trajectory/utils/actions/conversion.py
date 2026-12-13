@@ -88,7 +88,8 @@ def inverse_delta_to_pd_ee_euler(
     # PDEEPoseController normalizes rotation actions with Euclidean norm > 1
     # before applying this scale. Returning such an action would silently
     # replay a smaller rotation rather than the requested target delta.
-    if np.linalg.norm(normalized_action) > 1.0 + 1e-6:
+    # The controller clips each action independently, including batched input.
+    if np.any(np.linalg.norm(normalized_action, axis=-1) > 1.0 + 1e-6):
         raise ValueError(
             "requested rotation exceeds the controller's unit-norm action limit"
         )
