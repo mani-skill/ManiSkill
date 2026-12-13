@@ -57,7 +57,9 @@ def euler_xyz_from_quaternion(quat: np.ndarray) -> np.ndarray:
 
 
 def inverse_delta_to_pd_ee_euler(
-    quat: np.ndarray, rotation_action_scale: Union[np.ndarray, float, None] = None
+    quat: np.ndarray, rotation_action_scale: Union[np.ndarray, float, None] = None,
+    *,
+    allow_clipping: bool = False,
 ) -> np.ndarray:
     """Encode a trajectory-relative quaternion as controller XYZ Euler actions.
 
@@ -66,7 +68,8 @@ def inverse_delta_to_pd_ee_euler(
     applied by the controller, return a normalized action that reconstructs that
     rotation under either the legacy ``rot_lower`` or corrected ``rot_upper``
     mapping. The default preserves the helper's positive-Euler representation
-    contract for downstream callers.
+    contract for downstream callers. Only callers that explicitly clip and
+    recompute the residual rotation should set ``allow_clipping=True``.
     """
     quat = torch.as_tensor(quat)
     target_delta = rotation_conversions.quaternion_invert(quat)
@@ -89,7 +92,11 @@ def inverse_delta_to_pd_ee_euler(
     # before applying this scale. Returning such an action would silently
     # replay a smaller rotation rather than the requested target delta.
     # The controller clips each action independently, including batched input.
-    if np.any(np.linalg.norm(normalized_action, axis=-1) > 1.0 + 1e-6):
+    if not np.all(np.isfinite(normalized_action)):
+        raise ValueError("non-finite normalized rotation action")
+    if not allow_clipping and np.any(
+        np.linalg.norm(normalized_action, axis=-1) > 1.0 + 1e-6
+    ):
         raise ValueError(
             "requested rotation exceeds the controller's unit-norm action limit"
         )
@@ -134,11 +141,15 @@ def delta_pose_to_pd_ee_delta(
     controller: Union[PDEEPoseController, PDEEPosController],
     delta_pose: sapien.Pose,
     pos_only=False,
+    *,
+    allow_rotation_clipping: bool = False,
 ):
     """Convert a delta pose to a normalized PDEEPos/PDEEPose controller action.
 
     PDEEPoseController interprets its rotational action as XYZ Euler angles, so
     the quaternion must use that representation before action normalization.
+    The trajectory replay loop opts into over-limit actions so it can clip
+    them explicitly and recompute the remaining pose error on its next step.
     """
     # TODO (stao): update this code to be parallelized / use GPU
     assert isinstance(controller, PDEEPosController)
@@ -153,7 +164,9 @@ def delta_pose_to_pd_ee_delta(
         delta_pose.p, low[:3].cpu().numpy(), high[:3].cpu().numpy()
     )
     rotation_scale = _get_controller_rotation_action_scale(controller)
-    rotation_action = inverse_delta_to_pd_ee_euler(delta_pose.q, rotation_scale)
+    rotation_action = inverse_delta_to_pd_ee_euler(
+        delta_pose.q, rotation_scale, allow_clipping=allow_rotation_clipping
+    )
     return np.r_[position_action, rotation_action]
 
 
@@ -242,7 +255,10 @@ def from_pd_joint_pos_to_ee(
                 delta_pose = sapien.Pose(delta_position.cpu().numpy()[0], delta_q)
 
                 arm_action = delta_pose_to_pd_ee_delta(
-                    arm_controller, delta_pose, pos_only=pos_only
+                    arm_controller,
+                    delta_pose,
+                    pos_only=pos_only,
+                    allow_rotation_clipping=True,
                 )
                 if (np.abs(arm_action[:3])).max() > 1:  # position clipping
                     if verbose:
