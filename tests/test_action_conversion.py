@@ -240,3 +240,46 @@ def test_normalized_rotation_conversion_checks_each_action(batch_shape):
     expected_action.reshape(-1, 3)[0] = [1.1, 0, 0]
     with pytest.raises(ValueError, match="unit-norm action limit"):
         inverse_delta_to_pd_ee_euler(inverse_quaternion(expected_action), scale)
+
+
+@pytest.mark.parametrize("axis", [0, 1, 2])
+def test_trajectory_replay_can_clip_and_retry_large_rotation(axis):
+    controller = object.__new__(PDEEPoseController)
+    controller.config = SimpleNamespace(
+        use_delta=True, normalize_action=True, rot_lower=-0.2, rot_upper=0.2
+    )
+    controller.action_space_low = torch.tensor([-0.1] * 3 + [-0.2] * 3)
+    controller.action_space_high = torch.tensor([0.1] * 3 + [0.2] * 3)
+    target = torch.zeros(3)
+    target[axis] = 0.5
+    residual = target.clone()
+    # Single-axis rotations commute, so subtracting the executed Euler angle
+    # is an exact residual update in this test's idealized plant.
+    for step in range(3):
+        q = rotation_conversions.matrix_to_quaternion(
+            rotation_conversions.euler_angles_to_matrix(residual, "XYZ")
+        )
+        inverse_q = rotation_conversions.quaternion_invert(q)
+        pose = sapien.Pose(np.zeros(3), inverse_q.numpy())
+        if step < 2:
+            with pytest.raises(ValueError, match="unit-norm action limit"):
+                delta_pose_to_pd_ee_delta(controller, pose)
+        action = delta_pose_to_pd_ee_delta(
+            controller, pose, allow_rotation_clipping=True
+        )
+        norm = np.linalg.norm(action[3:])
+        assert (norm > 1) == (step < 2)
+        action[3:] /= max(1.0, norm)
+        mapped = controller._clip_and_scale_action(
+            torch.as_tensor(action, dtype=torch.float32)[None]
+        )[0, 3:]
+        residual = residual - mapped
+    torch.testing.assert_close(residual, torch.zeros(3), atol=1e-6, rtol=0)
+
+
+@pytest.mark.parametrize("allow_clipping", [False, True])
+def test_invalid_quaternion_rejected_even_with_clipping(allow_clipping):
+    with pytest.raises(ValueError, match="non-finite normalized rotation action"):
+        inverse_delta_to_pd_ee_euler(
+            np.zeros(4), 0.2, allow_clipping=allow_clipping
+        )
