@@ -10,6 +10,7 @@ from mani_skill.agents.controllers import PDEEPoseController
 from mani_skill.trajectory.utils.actions.conversion import (
     delta_pose_to_pd_ee_delta,
     euler_xyz_from_quaternion,
+    inverse_delta_to_pd_ee_euler,
 )
 from mani_skill.utils.geometry import rotation_conversions
 
@@ -210,3 +211,32 @@ def test_delta_pose_conversion_rejects_unsupported_rotation_mappings(scales, mes
 
     with pytest.raises(ValueError, match=message):
         delta_pose_to_pd_ee_delta(controller, delta_pose)
+
+
+@pytest.mark.parametrize("batch_shape", [(4,), (2, 3)])
+def test_normalized_rotation_conversion_checks_each_action(batch_shape):
+    scale = np.array([-0.8, 1.2, 0.6])
+    expected_action = np.broadcast_to(
+        np.array([0.6, -0.2, 0.1]), (*batch_shape, 3)
+    ).copy()
+    # Each row is feasible, even though the norm of the whole batch exceeds 1.
+    assert np.linalg.norm(expected_action) > 1
+    assert np.all(np.linalg.norm(expected_action, axis=-1) < 1)
+
+    def inverse_quaternion(action):
+        matrix = rotation_conversions.euler_angles_to_matrix(
+            torch.from_numpy(action * scale), "XYZ"
+        )
+        return rotation_conversions.quaternion_invert(
+            rotation_conversions.matrix_to_quaternion(matrix)
+        ).numpy()
+
+    actual = inverse_delta_to_pd_ee_euler(
+        inverse_quaternion(expected_action), scale
+    )
+    np.testing.assert_allclose(actual, expected_action, atol=1e-6, rtol=1e-6)
+
+    # One infeasible row must still reject the batch.
+    expected_action.reshape(-1, 3)[0] = [1.1, 0, 0]
+    with pytest.raises(ValueError, match="unit-norm action limit"):
+        inverse_delta_to_pd_ee_euler(inverse_quaternion(expected_action), scale)
