@@ -529,7 +529,9 @@ class RecordEpisode(gym.Wrapper):
                         float(rew) for rew in scalar_info["reward"]
                     ]
                 else:
-                    scalar_info["reward"] = float(scalar_info["reward"])
+                    scalar_info["reward"] = float(
+                        np.asarray(scalar_info["reward"]).item()
+                    )
                 image = self.capture_image(scalar_info)
             else:
                 image = self.capture_image()

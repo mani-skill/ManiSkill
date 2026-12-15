@@ -77,7 +77,9 @@ def extract_scalars_from_info(
         # Strings also have an np.size of 1, so explicitly ban those
         elif batch_size == 1 and np.size(v) == 1 and not isinstance(v, str):
             try:
-                ret[k] = float(v)
+                # use .item() since float() on arrays with ndim > 0 (e.g. shape (1,))
+                # raises a TypeError as of NumPy 2.4
+                ret[k] = float(v.item() if hasattr(v, "item") else v)
             except:
                 pass
         elif batch_size > 1 and np.size(v) == batch_size and not isinstance(v, str):
