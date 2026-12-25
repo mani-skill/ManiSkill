@@ -12,8 +12,17 @@ import pytest
 def run_motionplanning(monkeypatch, tmp_path):
     """Run the real dispatch and retry loops with a deterministic solver and recorder."""
 
-    def run(robot, workers, trajectories, failed_seeds):
+    def run(
+        robot,
+        workers,
+        trajectories,
+        failed_seeds,
+        *,
+        only_count_success=True,
+        unsuccessful_seeds=(),
+    ):
         attempts = []
+        progress = []
 
         class Recorder:
             def __init__(self, env, *, output_dir, trajectory_name, **kwargs):
@@ -37,7 +46,12 @@ def run_motionplanning(monkeypatch, tmp_path):
             recorder.seed = seed
             if seed in failed_seeds:
                 return -1
-            return [{"success": np.array(True), "elapsed_steps": np.array(1)}]
+            return [
+                {
+                    "success": np.array(seed not in unsuccessful_seeds),
+                    "elapsed_steps": np.array(1),
+                }
+            ]
 
         def merge(output, inputs):
             seeds = []
@@ -65,6 +79,20 @@ def run_motionplanning(monkeypatch, tmp_path):
             def close(self):
                 pass
 
+        class Progress:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def update(self, count):
+                pass
+
+            def set_postfix(self, metrics):
+                progress.append(metrics)
+
+            @staticmethod
+            def write(message):
+                pass
+
         stub_module("mani_skill.utils.wrappers.record", RecordEpisode=Recorder)
         stub_module("mani_skill.trajectory.merge_trajectory", merge_trajectories=merge)
         planning_module = f"mani_skill.examples.motionplanning.{robot}"
@@ -77,25 +105,24 @@ def run_motionplanning(monkeypatch, tmp_path):
         spec.loader.exec_module(runner)
         monkeypatch.setattr(runner.gym, "make", lambda *args, **kwargs: object())
         monkeypatch.setattr(runner.mp, "Pool", InProcessPool)
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                str(path),
-                "--record-dir",
-                str(tmp_path),
-                "--traj-name",
-                "seed-test",
-                "--num-traj",
-                str(trajectories),
-                "--num-procs",
-                str(workers),
-                "--only-count-success",
-            ],
-        )
+        monkeypatch.setattr(runner, "tqdm", Progress)
+        argv = [
+            str(path),
+            "--record-dir",
+            str(tmp_path),
+            "--traj-name",
+            "seed-test",
+            "--num-traj",
+            str(trajectories),
+            "--num-procs",
+            str(workers),
+        ]
+        if only_count_success:
+            argv.append("--only-count-success")
+        monkeypatch.setattr(sys, "argv", argv)
         runner.main(runner.parse_args())
         (recording,) = tmp_path.glob("*/motionplanning/*.json")
-        return attempts, json.loads(recording.read_text())
+        return attempts, json.loads(recording.read_text()), progress
 
     return run
 
@@ -106,7 +133,7 @@ def test_parallel_motionplanning_records_unique_seeds_after_retry(
     run_motionplanning, robot, workers
 ):
     count = workers * 2
-    attempts, recorded = run_motionplanning(robot, workers, count, failed_seeds={0})
+    attempts, recorded, _ = run_motionplanning(robot, workers, count, failed_seeds={0})
 
     assert len(recorded) == count
     assert len(set(attempts)) == len(attempts), attempts
@@ -114,11 +141,13 @@ def test_parallel_motionplanning_records_unique_seeds_after_retry(
     assert len(set(recorded)) == len(recorded), recorded
 
 
-@pytest.mark.parametrize("robot, start_seed", [("panda", 0), ("so100", 9), ("xarm6", 0)])
+@pytest.mark.parametrize(
+    "robot, start_seed", [("panda", 0), ("so100", 9), ("xarm6", 0)]
+)
 def test_single_worker_motionplanning_retries_with_consecutive_seeds(
     run_motionplanning, robot, start_seed
 ):
-    attempts, recorded = run_motionplanning(
+    attempts, recorded, _ = run_motionplanning(
         robot, workers=1, trajectories=2, failed_seeds={start_seed}
     )
 
@@ -130,9 +159,70 @@ def test_single_worker_motionplanning_retries_with_consecutive_seeds(
 def test_parallel_motionplanning_retries_keep_worker_seed_streams_disjoint(
     run_motionplanning, robot
 ):
-    attempts, recorded = run_motionplanning(
+    attempts, recorded, progress = run_motionplanning(
         robot, workers=2, trajectories=4, failed_seeds={0}
     )
 
     assert attempts == [0, 2, 4, 1, 3]
     assert recorded == [2, 4, 1, 3]
+    assert [
+        metrics["failed_motion_plan_rate"] for metrics in progress
+    ] == pytest.approx([1 / 2, 1 / 3, 0, 0])
+
+
+@pytest.mark.parametrize(
+    "robot, start_seed", [("panda", 0), ("so100", 9), ("xarm6", 0)]
+)
+@pytest.mark.parametrize("workers", [1, 2, 3])
+def test_motionplanning_default_counts_failed_plans_without_retry(
+    run_motionplanning, robot, start_seed, workers
+):
+    first_seed = start_seed if workers == 1 else 0
+    attempts, recorded, progress = run_motionplanning(
+        robot,
+        workers=workers,
+        trajectories=workers * 2,
+        failed_seeds={first_seed},
+        only_count_success=False,
+    )
+
+    expected = (
+        [start_seed, start_seed + 1]
+        if workers == 1
+        else [
+            worker + attempt * workers
+            for worker in range(workers)
+            for attempt in range(2)
+        ]
+    )
+    assert attempts == expected
+    assert recorded == expected
+    assert progress[0]["failed_motion_plan_rate"] == 1
+    assert progress[0]["avg_episode_length"] == 0
+    assert progress[0]["max_episode_length"] == 0
+    assert progress[1]["failed_motion_plan_rate"] == pytest.approx(1 / 2)
+
+
+@pytest.mark.parametrize(
+    "robot, start_seed", [("panda", 0), ("so100", 9), ("xarm6", 0)]
+)
+@pytest.mark.parametrize("only_count_success", [False, True])
+def test_motionplanning_failed_plan_rate_counts_attempts(
+    run_motionplanning, robot, start_seed, only_count_success
+):
+    attempts, recorded, progress = run_motionplanning(
+        robot,
+        workers=1,
+        trajectories=2 if only_count_success else 4,
+        failed_seeds={start_seed},
+        unsuccessful_seeds={start_seed + 1},
+        only_count_success=only_count_success,
+    )
+
+    assert attempts == list(range(start_seed, start_seed + 4))
+    assert recorded == (attempts[2:] if only_count_success else attempts)
+    expected_rates = [1 / 3, 1 / 4] if only_count_success else [1, 1 / 2, 1 / 3, 1 / 4]
+    assert [
+        metrics["failed_motion_plan_rate"] for metrics in progress
+    ] == pytest.approx(expected_rates)
+    assert progress[-1]["success_rate"] == pytest.approx(1 / 2)

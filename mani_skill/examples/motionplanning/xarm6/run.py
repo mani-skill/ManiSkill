@@ -108,8 +108,16 @@ def _main(
                 dict(
                     success_rate=np.mean(successes),
                     failed_motion_plan_rate=failed_motion_plans / len(successes),
-                    avg_episode_length=np.mean(solution_episode_lengths),
-                    max_episode_length=np.max(solution_episode_lengths),
+                    avg_episode_length=(
+                        np.mean(solution_episode_lengths)
+                        if solution_episode_lengths
+                        else 0
+                    ),
+                    max_episode_length=(
+                        np.max(solution_episode_lengths)
+                        if solution_episode_lengths
+                        else 0
+                    ),
                     # min_episode_length=np.min(solution_episode_lengths)
                 )
             )
