@@ -3,7 +3,15 @@
 seeds=(9351 4796 1788)
 file_name="sac_moe"
 
-NUM_GPUS=$(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l)
+if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi --query-gpu=name --format=csv,noheader >/dev/null 2>&1; then
+  NUM_GPUS=$(nvidia-smi --query-gpu=name --format=csv,noheader | wc -l)
+elif command -v rocminfo >/dev/null 2>&1; then
+  NUM_GPUS=$(rocminfo | grep -c 'Agent Type:  GPU')
+else
+  echo "No NVIDIA or ROCm GPU detected; falling back to 1 GPU" >&2
+  NUM_GPUS=1
+fi
+(( NUM_GPUS > 0 )) || NUM_GPUS=1
 MAX_PROCS_PER_GPU=1
 
 MAX_PARALLEL=$((NUM_GPUS * MAX_PROCS_PER_GPU))
