@@ -23,7 +23,7 @@ class XArm7Ability(BaseAgent):
             )
         ),
         link=dict(
-            thumnb_L2=dict(
+            thumb_L2=dict(
                 material="front_finger", patch_radius=0.05, min_patch_radius=0.04
             ),
             index_L2=dict(
